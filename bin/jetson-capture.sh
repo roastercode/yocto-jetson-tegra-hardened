@@ -3,16 +3,25 @@
 #
 # jetson-capture.sh - demarre l'image d'analyse dans QEMU, y profile
 # analysis-demo avec perf, rapatrie l'enregistrement par rsync et produit
-# le flame graph et la heatmap.
+# le flame graph et la heatmap ; ou, avec --serve, demarre la VM et la
+# laisse joignable en SSH pour des mesures faites depuis l'exterieur.
 #
 # Usage :
 #   jetson-capture.sh [--scale N] [--freq HZ] [--selinux-permissive] OUTDIR
+#   jetson-capture.sh --serve [--selinux-permissive]
+#
+# --serve : la VM tourne jusqu'a SIGINT ou SIGTERM, puis s'eteint
+# proprement. Une fois SSH disponible, le fichier SERVE_READY donne le
+# port et la cle ; il disparait a l'arret.
 #
 # La VM tourne dans son propre cgroup (CPU, memoire, pas de swap), a cote
 # de celui des builds. Le rootfs demarre en snapshot : l'image n'est pas
 # modifiee. L'acces se fait avec la cle installee par capture-access.bbclass.
 #
 # Historique :
+#   0.3.0  --serve : VM demarree et laissee joignable en SSH (port
+#          SSH_PORT, cle KEY) jusqu'a SIGINT ou SIGTERM, fichier
+#          SERVE_READY tant qu'elle l'est
 #   0.2.1  qemuboot.conf : nom Wrynose <image>-<machine>.rootfs.qemuboot.conf
 #   0.2.0  --selinux-permissive : la VM de capture seule demarre avec
 #          enforcing=0 (sous enforcing, la politique refuse a sshd la
@@ -24,7 +33,7 @@
 
 set -euo pipefail
 
-VERSION="0.2.1"
+VERSION="0.3.0"
 
 WRYNOSE_DIR="${WRYNOSE_DIR:-/home/aurelien/yocto/wrynose}"
 BUILD_DIR="${BUILD_DIR:-$WRYNOSE_DIR/build-qemuarm64}"
@@ -34,6 +43,7 @@ KEY="${KEY:-$WRYNOSE_DIR/capture/id_ed25519}"
 SSH_PORT="${SSH_PORT:-2222}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-900}"
 QEMU_LOG="${QEMU_LOG:-/tmp/jetson-capture-qemu.log}"
+SERVE_READY="${SERVE_READY:-/tmp/jetson-capture.ready}"
 CG="/sys/fs/cgroup/yocto-capture"
 CG_CPU_MAX="${CG_CPU_MAX:-400000 100000}"
 CG_MEM_MAX="${CG_MEM_MAX:-3G}"
@@ -43,6 +53,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 scale=5
 permissive=0
+serve=0
 freq=499
 qpid=""
 
@@ -55,6 +66,7 @@ ssh_vm() {
 }
 
 stop_vm() {
+    [ "$serve" -eq 1 ] && rm -f "$SERVE_READY"
     [ -n "$qpid" ] || return 0
     if kill -0 "$qpid" 2>/dev/null; then
         ssh_vm poweroff >/dev/null 2>&1 || true
@@ -72,17 +84,24 @@ trap stop_vm EXIT
 while [ $# -gt 0 ]; do
     case "$1" in
         --version) echo "jetson-capture.sh $VERSION"; exit 0 ;;
-        -h|--help) sed -n '8,9p' "$0"; exit 2 ;;
+        -h|--help) sed -n '9,15p' "$0"; exit 2 ;;
         --scale) scale=$2; shift 2 ;;
         --freq) freq=$2; shift 2 ;;
         --selinux-permissive) permissive=1; shift ;;
+        --serve) serve=1; shift ;;
         -*) die "option inconnue : $1" ;;
         *) break ;;
     esac
 done
-[ $# -eq 1 ] || die "usage : jetson-capture.sh [--scale N] [--freq HZ] [--selinux-permissive] OUTDIR"
-out=$1
-mkdir -p "$out"
+if [ "$serve" -eq 1 ]; then
+    [ $# -eq 0 ] || die "usage : jetson-capture.sh --serve [--selinux-permissive]"
+    [ -e "$SERVE_READY" ] && die "$SERVE_READY existe : une VM --serve tourne deja ?"
+    out=""
+else
+    [ $# -eq 1 ] || die "usage : jetson-capture.sh [--scale N] [--freq HZ] [--selinux-permissive] OUTDIR"
+    out=$1
+    mkdir -p "$out"
+fi
 [ -r "$KEY" ] || die "cle $KEY illisible"
 
 echo "jetson-capture.sh $VERSION"
@@ -130,6 +149,25 @@ until ssh_vm true 2>/dev/null; do
     t=$((t + 10))
 done
 echo "SSH disponible apres $t s"
+
+if [ "$serve" -eq 1 ]; then
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    {
+        echo "port=$SSH_PORT"
+        echo "key=$KEY"
+        echo "user=root"
+        echo "selinux=$selinux_note"
+        echo "kernel=$(ssh_vm uname -r)"
+        echo "qemu_pid=$qpid"
+    } > "$SERVE_READY"
+    echo "VM prete ($selinux_note), $SERVE_READY :"
+    cat "$SERVE_READY"
+    echo "acces : ssh -i $KEY -p $SSH_PORT root@127.0.0.1"
+    echo "arret : Ctrl-C ou kill -TERM $$"
+    while kill -0 "$qpid" 2>/dev/null; do sleep 5; done
+    die "QEMU s'est arrete, voir $QEMU_LOG"
+fi
 
 kver=$(ssh_vm uname -r)
 echo "profilage : analysis-demo $scale, perf cpu-clock a $freq Hz"

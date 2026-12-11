@@ -146,6 +146,17 @@ on `analysis-demo`, copies the recording back with rsync, and renders
 both pictures on the host with `bin/jetson-render.sh` (FlameGraph for
 the flame graph, `bin/jetson-heatmap.py` for the heat map).
 
+To measure the image from outside instead, keep it running:
+
+    bin/jetson-capture.sh --serve --selinux-permissive
+
+It boots the same way, then leaves the VM reachable over SSH (port
+`SSH_PORT`, default 2222, key `KEY`) until Ctrl-C or SIGTERM, and
+powers it off. While it is up, `/tmp/jetson-capture.ready`
+(`SERVE_READY`) gives the port, the key, the kernel and the SELinux
+mode. Nothing is installed in the image: measurement tools are copied
+in for a run and removed after it.
+
 
 ## Building
 
