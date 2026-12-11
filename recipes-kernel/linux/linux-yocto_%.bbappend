@@ -1,7 +1,7 @@
 # Activation dm-verity via fragment de config kernel
 FILESEXTRAPATHS:prepend := "${THISDIR}:"
 
-SRC_URI:append = " file://dm-verity.cfg"
+SRC_URI:append = " file://dm-verity.cfg file://hardening.cfg"
 
 # --- Outillage d'analyse (yocto-jetson-tegra-hardened) ---
 #

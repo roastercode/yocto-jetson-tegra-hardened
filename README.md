@@ -39,7 +39,21 @@ following:
 - no `debug-tweaks`, and a hashed root password is required;
 - SELinux, with the `refpolicy-targeted` policy;
 - dm-verity in the kernel;
+- kernel hardening options (`recipes-kernel/linux/hardening.cfg`): KASLR
+  (`RANDOMIZE_BASE`), full heap randomisation (no `COMPAT_BRK`),
+  `HARDENED_USERCOPY`, zeroed allocations (`INIT_ON_ALLOC_DEFAULT_ON`,
+  a measurable cost), randomised and hardened slab freelists, kernel
+  log restricted to root, Yama, SysRq off by default;
+- hardening sysctls appended to `/etc/sysctl.conf`
+  (`recipes-extended/procps`): `kptr_restrict=1` (root keeps the kernel
+  addresses perf needs), `dmesg_restrict`, full ASLR, SysRq off,
+  `ptrace_scope=1`, protected links, FIFOs and regular files, no
+  set-uid core dumps;
+- `/etc/buildinfo` on the target (`image-buildinfo`);
 - CVE analysis on every image.
+
+The analysis image keeps a writable root filesystem, so that perf,
+heaptrack and uftrace can store their traces on the target.
 
 CVE analysis uses `sbom-cve-check`, which replaced `cve-check` in
 Wrynose. It reads the image's SPDX 3.0 software bill of materials and
